@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 #include "exchange_order.hpp"
+#include "strategic_eval.hpp"
 
 using namespace chess;
 namespace {
@@ -90,7 +91,8 @@ int evaluate(const Board& b) {
         scores[c] -= 18 * std::min(threats, 5);
     }
     const int white_score = scores[0] - scores[1];
-    return b.sideToMove() == Color::WHITE ? white_score : -white_score;
+    return (b.sideToMove() == Color::WHITE ? white_score : -white_score)
+        + gm12::strategic_bonus(b);
 }
 
 // Legal least-valuable-attacker exchange estimate, used ONLY for ordering.
@@ -537,6 +539,11 @@ int go_time(const Board& board, const std::vector<std::string>& tokens, int& dep
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string(argv[1]) == "--strategic-eval") {
+        Board b(argv[2]);
+        std::cout << gm12::strategic_bonus(b) << '\n';
+        return 0;
+    }
     if (argc > 1 && std::string(argv[1])=="--draw-status") {
         Board b;
         for (int i=2; i<argc; ++i) {
@@ -586,7 +593,7 @@ int main(int argc, char** argv) {
         std::istringstream stream(line);
         std::string cmd; stream >> cmd;
         if(cmd=="uci") {
-            output("id name GM-1000 v0.12 Independent Search Stage A");
+            output("id name GM-1000 v0.12 Independent Strategic Stage B");
             output("id author GM-1000 project");
             output("uciok");
         } else if(cmd=="isready") output("readyok");
