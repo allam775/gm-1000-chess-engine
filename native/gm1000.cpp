@@ -20,6 +20,7 @@
 #include <vector>
 #include "exchange_order.hpp"
 #include "strategic_eval.hpp"
+#include "search_cache.hpp"
 
 using namespace chess;
 namespace {
@@ -160,14 +161,6 @@ uint64_t score_context(const Board& board, uint64_t context) {
     return mix_context(context ^ (uint64_t(board.halfMoveClock()) * 0xd6e8feb86659fd93ULL));
 }
 
-struct Entry {
-    uint64_t key = 0;
-    uint64_t context = 0;
-    int32_t score = 0;
-    int16_t depth = -1;
-    uint8_t flag = 0;  // 0 exact, 1 lower bound, 2 upper bound
-    Move move{};
-};
 struct Aborted {};
 struct Result {
     Move move{};
@@ -178,9 +171,9 @@ struct Result {
 };
 
 struct Search {
-    std::vector<Entry> tt;
+    gm12::SearchCache tt;
     std::array<std::array<Move, 2>, 128> killers{};
-    std::array<std::array<int, 64>, 64> history{};
+    gm12::QuietHistory history;
     std::atomic<bool>& stop;
     std::chrono::steady_clock::time_point deadline{};
     bool timed = false;
@@ -192,9 +185,9 @@ struct Search {
     // on EVERY MOVE. Search is now persistent for a single UCI game, but gets
     // cleared at ucinewgame to prevent accidental cross-game influence.
     void reset_game() {
-        std::fill(tt.begin(), tt.end(), Entry{});
+        tt.clear();
         killers = {};
-        history = {};
+        history.clear();
         null_verification = false;
     }
     static int to_tt(int score, int ply) {
@@ -236,7 +229,7 @@ struct Search {
             if (m == killers[ply][0]) return 95000;
             if (m == killers[ply][1]) return 90000;
         }
-        return history[m.from().index()][m.to().index()];
+        return history.get(b.sideToMove(),m);
     }
     void order(Movelist& moves, const Board& b, Move hashmove, int ply) const {
         for (auto& m : moves) {
@@ -357,18 +350,14 @@ struct Search {
             }
         }
         const uint64_t context_key = score_context(b, context);
-        auto& entry = tt[b.hash() & (tt.size()-1)];
-        Move hashmove{};
-        if (entry.key == b.hash()) {
-            hashmove = entry.move;
-            if (entry.context == context_key && entry.depth >= depth) {
-                const int tt_score = from_tt(entry.score, ply);
-                if (entry.flag == 0) return tt_score;
-                // A bound may cut off, but do not tighten the search window here.
-                // This keeps the subsequently stored bound classification unambiguous.
-                if (entry.flag == 1 && tt_score >= beta) return tt_score;
-                if (entry.flag == 2 && tt_score <= alpha) return tt_score;
-            }
+        const auto hit=tt.probe(b.hash(),context_key);
+        Move hashmove=hit.hint;
+        const auto& entry=hit.bound;
+        if(entry.depth>=depth) {
+            const int tt_score=from_tt(entry.score,ply);
+            if(entry.flag==0) return tt_score;
+            if(entry.flag==1 && tt_score>=beta) return tt_score;
+            if(entry.flag==2 && tt_score<=alpha) return tt_score;
         }
         const int old_alpha = alpha;
         const int original_beta = beta;
@@ -379,6 +368,8 @@ struct Search {
         int best = -INF;
         Move selected{};
         int searched_moves = 0;
+        std::array<Move,256> failed_quiets{};
+        unsigned quiet_count=0;
         for (Move m : moves) {
             const bool quiet = !b.isCapture(m) && m.typeOf()!=Move::PROMOTION;
             const uint64_t parent_key = b.hash();
@@ -408,28 +399,32 @@ struct Search {
             if (score > best) { best = score; selected = m; }
             alpha = std::max(alpha, score);
             if (alpha >= beta) {
-                if (!b.isCapture(m) && ply < 128) {
+                if (quiet && ply < 128) {
                     if (killers[ply][0] != m) {
                         killers[ply][1] = killers[ply][0];
                         killers[ply][0] = m;
                     }
-                    int& h = history[m.from().index()][m.to().index()];
-                    h = std::min(31000, h + depth*depth);
+                    const int bonus=std::min(1024,32*depth*depth);
+                    history.learn(b.sideToMove(),m,bonus);
+                    for(unsigned j=0;j<quiet_count;++j)
+                        history.learn(b.sideToMove(),failed_quiets[j],-bonus/2);
                 }
                 break;
             }
+            if(quiet && quiet_count<failed_quiets.size()) failed_quiets[quiet_count++]=m;
         }
         // Only completed subtrees reach here; interruptions never poison TT.
-        if (depth >= entry.depth || entry.key != b.hash() || entry.context != context_key) {
-            entry.key = b.hash(); entry.context = context_key; entry.score = to_tt(best, ply); entry.depth = depth;
-            entry.move = selected;
-            entry.flag = best <= old_alpha ? 2 : (best >= original_beta ? 1 : 0);
-        }
+        gm12::CacheRecord record;
+        record.key=b.hash(); record.context=context_key; record.score=to_tt(best,ply);
+        record.depth=depth; record.move=selected;
+        record.flag=best<=old_alpha?2:best>=original_beta?1:0;
+        tt.store(record);
         return best;
     }
     Result run(Board position, int max_depth, int millis,
                const std::function<void(const Result&)>& report = {}, uint64_t context = 0) {
         nodes = 0;
+        tt.next_search();
         interrupted = false;
         null_verification = false;
         timed = millis > 0;
@@ -450,8 +445,8 @@ struct Search {
         completed.score = fallback_score;
         for (int depth = 1; depth <= std::min(64, max_depth); ++depth) {
             if (check_stop()) break;
-            const auto& root_tt = tt[position.hash() & (tt.size()-1)];
-            order(legal, position, root_tt.key == position.hash() ? root_tt.move : completed.move, 0);
+            const auto root_tt=tt.probe(position.hash(),score_context(position,context));
+            order(legal,position,root_tt.hint.move()!=Move::NO_MOVE?root_tt.hint:completed.move,0);
             int best = -INF;
             int alpha = -INF;
             Move chosen{};
@@ -481,9 +476,10 @@ struct Search {
             completed.nodes = nodes;
             completed.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
             if (report) report(completed);
-            auto &entry = tt[position.hash() & (tt.size()-1)];
-            entry.key = position.hash(); entry.context = score_context(position, context); entry.move = chosen; entry.depth = depth;
-            entry.score = to_tt(best, 0); entry.flag = 0;
+            gm12::CacheRecord root_record;
+            root_record.key=position.hash(); root_record.context=score_context(position,context);
+            root_record.move=chosen; root_record.depth=depth; root_record.score=to_tt(best,0);
+            root_record.flag=0; tt.store(root_record);
             if (std::abs(best) > MATE - 150) break;
         }
         completed.nodes = nodes;
@@ -593,7 +589,7 @@ int main(int argc, char** argv) {
         std::istringstream stream(line);
         std::string cmd; stream >> cmd;
         if(cmd=="uci") {
-            output("id name GM-1000 v0.12 Independent Strategic Stage B");
+            output("id name GM-1000 v0.12 Independent Search Stage C");
             output("id author GM-1000 project");
             output("uciok");
         } else if(cmd=="isready") output("readyok");
