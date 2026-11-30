@@ -1,9 +1,11 @@
 """Check strategic evaluation properties with the compiled native candidate."""
 import os
+from pathlib import Path
 import subprocess
 import chess
 import pytest
 BIN=os.environ.get("GM12_BIN","build/gm1000")
+pytestmark=pytest.mark.skipif(not Path(BIN).is_file(), reason="Native strategic build not available")
 def evaluate(board):
     return int(subprocess.check_output([BIN,"--strategic-eval",board.fen()],text=True))
 def test_initial_position():
