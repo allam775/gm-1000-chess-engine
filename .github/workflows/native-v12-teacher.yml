@@ -1,0 +1,54 @@
+name: GM1000 independent teacher MLP research
+on:
+  push:
+    branches: [experiment/v012-search-cache]
+    paths: ['.github/launch-v12-teacher.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  labels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5,6,7]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt numpy
+      - name: Install official Stockfish19
+        run: |
+          set -euo pipefail
+          mkdir -p build/sf
+          curl --fail --location --retry 3 'https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-x86-64-universal.tar.gz' -o build/sf.tar.gz
+          tar -xzf build/sf.tar.gz -C build/sf
+          bin=$(find build/sf -type f -name 'stockfish*' -executable | head -n 1)
+          test -n "$bin"
+          echo "SF_BIN=$bin" >> "$GITHUB_ENV"
+      - run: python scripts/v12_teacher.py label --shard ${{ matrix.shard }} --stockfish "$SF_BIN"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: teacher-labels-${{ matrix.shard }}
+          path: reports/teacher/
+  train:
+    needs: labels
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt numpy
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: teacher-labels-*
+          path: collected
+      - run: OPENBLAS_NUM_THREADS=1 python scripts/v12_teacher.py train --input collected
+      - uses: actions/upload-artifact@v4
+        with:
+          name: independent-teacher-weights-and-report
+          path: reports/teacher/
