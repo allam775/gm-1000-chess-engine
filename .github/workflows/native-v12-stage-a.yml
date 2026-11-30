@@ -1,0 +1,64 @@
+name: GM1000 v0.12 stage A Skill 5 pilot
+on:
+  push:
+    branches: [experiment/v012-independent-rebuild]
+    paths: ['.github/launch-v12-stage-a.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build independent engine and validate legal move generation
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements.txt
+          mkdir -p build
+          g++ -std=c++17 -O3 -DNDEBUG -march=native -pthread -I native/third_party native/gm1000.cpp -o build/gm1000
+          test "$(build/gm1000 --perft 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1' 4)" = 197281
+          build/gm1000 --bench 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1' 200
+      - name: Install Stockfish 19 release
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 'https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-x86-64-universal.tar.gz' -o build/sf.tar.gz
+          mkdir -p build/sf
+          tar -xzf build/sf.tar.gz -C build/sf
+          bin=$(find build/sf -type f -name 'stockfish*' -executable | head -n 1)
+          test -n "$bin"
+          printf 'uci\nquit\n' | "$bin" | grep -E '^id name Stockfish 19'
+          echo "SF_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Play two color-swapped games
+        run: python scripts/v12_stage_a_pilot.py --shard ${{ matrix.shard }} --engine build/gm1000 --stockfish "$SF_BIN"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v12-pilot-${{ matrix.shard }}
+          path: reports/v12/
+  aggregate:
+    needs: pilot
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v12-pilot-*
+          path: pilot
+      - name: Count actual results
+        run: |
+          python - <<'PY'
+          import pathlib,json,collections
+          rows=[r for f in pathlib.Path('pilot').rglob('results.json') for r in json.loads(f.read_text())]
+          counts=collections.Counter(r['classification'] for r in rows)
+          print(json.dumps({'scheduled':10,'reported':len(rows),'wins':counts['win'],'draws':counts['draw'],'losses':counts['loss'],'incomplete_or_unreported':10-counts['win']-counts['draw']-counts['loss'],'actual_win_rate':counts['win']/10},indent=2))
+          assert len(rows)==10 and not counts['incomplete']
+          PY
