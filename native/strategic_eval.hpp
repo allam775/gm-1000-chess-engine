@@ -117,7 +117,6 @@ inline Bitboard piece_attacks(int kind, Square sq, Bitboard occupancy) {
 inline Tapered activity(const Board& b, Color side, const PawnFeatures& pf) {
     Tapered score;
     const auto own = b.us(side);
-    const auto enemy = b.us(~side);
     const auto usable = ~own & ~pf.enemy_attacks;
     const auto occ = b.occ();
     const auto enemy_ring = attacks::king(b.kingSq(~side));
