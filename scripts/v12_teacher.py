@@ -60,7 +60,8 @@ def label(args):
     part=rows[args.shard::SHARDS]
     output=ROOT/f"labels-{args.shard}.jsonl"
     with chess.engine.SimpleEngine.popen_uci(args.stockfish,timeout=10) as sf, output.open("w") as stream:
-        assert sf.id["name"].startswith("Stockfish 19"),sf.id
+        teacher_name=sf.id["name"]
+        assert teacher_name.startswith("Stockfish 19"),teacher_name
         sf.configure({"Threads":1,"Hash":32,"Skill Level":20,"UCI_LimitStrength":False})
         for row in part:
             board=chess.Board(row["fen"])
@@ -73,7 +74,7 @@ def label(args):
             stream.write(json.dumps(row)+"\n")
         print(f"Shard {args.shard}: {len(part)} scheduled labels",flush=True)
     (ROOT/f"meta-{args.shard}.json").write_text(json.dumps({
-        "teacher":sf.id["name"],"teacher_sha256":hashlib.sha256(pathlib.Path(args.stockfish).read_bytes()).hexdigest(),
+        "teacher":teacher_name,"teacher_sha256":hashlib.sha256(pathlib.Path(args.stockfish).read_bytes()).hexdigest(),
         "skill":20,"depth":12,"shard":args.shard,"scheduled":len(part)}))
 
 def features(board):

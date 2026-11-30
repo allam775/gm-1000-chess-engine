@@ -1,1 +1,1 @@
-Independent full-strength teacher labeling and MLP research.
+Retry: capture engine identity before shutdown; retain label artifacts on failure.
