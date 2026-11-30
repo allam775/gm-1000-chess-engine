@@ -1,0 +1,102 @@
+name: GM1000 SF19 all 21 skills 4200 games
+on:
+  push:
+    branches: [experiment/sf19-all-skills]
+    paths: ['.github/launch-sf19-all-skills.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Obtain exact upstream GPL source and patch
+        run: |
+          set -euo pipefail
+          mkdir -p build/upstream
+          curl -fL --retry 3 "https://github.com/official-stockfish/Stockfish/archive/edb0d9db6731067ec50ce619ff372b463bc4dd5d.tar.gz" -o build/upstream.tar.gz
+          tar -xzf build/upstream.tar.gz -C build/upstream --strip-components=1
+          python scripts/sf19_derive.py build/upstream
+      - name: Build full NNUE engine
+        run: |
+          set -euo pipefail
+          make -C build/upstream/src -j2 build ARCH=x86-64-avx2
+          cp build/upstream/src/stockfish build/gm1000-derived
+          printf 'uci\nquit\n' | build/gm1000-derived | tee build/uci.txt
+          grep -F 'id name GM-1000 SF19-derived 19' build/uci.txt
+          grep -F 'option name GM Draw Margin' build/uci.txt
+          grep -F 'option name GM Root Lines' build/uci.txt
+          sha256sum build/gm1000-derived
+      - name: Publish corresponding source (including build files and network)
+        run: |
+          tar -czf build/gm1000-derived-source.tar.gz -C build/upstream .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sf19-derived-binary
+          path: build/gm1000-derived
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sf19-derived-corresponding-source
+          path: build/gm1000-derived-source.tar.gz
+  tournament:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        skill: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]
+        shard: [0,1,2,3,4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: sf19-derived-binary
+          path: build
+      - name: Freeze openings and install opponent
+        run: |
+          set -euo pipefail
+          chmod +x build/gm1000-derived
+          python -m scripts.sf19_all_skills_openings
+          curl --fail --location --retry 3 'https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-x86-64-universal.tar.gz' -o build/sf.tar.gz
+          mkdir -p build/sf
+          tar -xzf build/sf.tar.gz -C build/sf
+          bin=$(find build/sf -type f -name 'stockfish*' -executable | head -n 1)
+          test -n "$bin"
+          printf 'uci\nquit\n' | "$bin" | grep -E '^id name Stockfish 19'
+          echo "SF_BIN=$bin" >> "$GITHUB_ENV"
+      - run: python scripts/sf19_all_skills.py play --skill ${{ matrix.skill }} --shard ${{ matrix.shard }} --candidate build/gm1000-derived --stockfish "$SF_BIN"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: all-skills-games-${{ matrix.skill }}-${{ matrix.shard }}
+          path: |
+            reports/all-skills/
+            build/all-skills-openings.json
+  aggregate:
+    needs: tournament
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: all-skills-games-*
+          path: collected
+      - run: python scripts/sf19_all_skills.py aggregate --input collected
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: all-skills-final
+          path: all-skills-final.json
