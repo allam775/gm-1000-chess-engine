@@ -1,4 +1,4 @@
-/* GM-1000 v0.11 audit corrections: legal exchange ordering (independent implementation).
+/* GM-1000 v0.12 Stage A: independent exchange ordering and PVS experiment.
  * Rule generation: pinned MIT Disservin/chess-library, NOT Stockfish search.
  * This engine intentionally has no historical move memories: isolates search.
  */
@@ -18,6 +18,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#include "exchange_order.hpp"
 
 using namespace chess;
 namespace {
@@ -224,7 +225,8 @@ struct Search {
             auto attacker = b.at<PieceType>(m.from());
             // Bad captures belong behind genuinely useful quiet moves.
             // Do not discard them: sacrifices may be tactically correct.
-            const int net = static_exchange(b, m);
+            const int net = (m.typeOf() == Move::ENPASSANT || m.typeOf() == Move::PROMOTION)
+                ? static_exchange(b, m) : gm12::approximate_exchange(b, m);
             if (net < 0) return -20000 + net;
             return 100000 + 16 * VALUE[static_cast<int>(victim.internal())] - VALUE[static_cast<int>(attacker.internal())];
         }
@@ -352,7 +354,6 @@ struct Search {
                 if (verify >= beta) return beta;
             }
         }
-        const int old_alpha = alpha;
         const uint64_t context_key = score_context(b, context);
         auto& entry = tt[b.hash() & (tt.size()-1)];
         Move hashmove{};
@@ -361,11 +362,13 @@ struct Search {
             if (entry.context == context_key && entry.depth >= depth) {
                 const int tt_score = from_tt(entry.score, ply);
                 if (entry.flag == 0) return tt_score;
-                if (entry.flag == 1) alpha = std::max(alpha, tt_score);
-                if (entry.flag == 2) beta = std::min(beta, tt_score);
-                if (alpha >= beta) return tt_score;
+                // A bound may cut off, but do not tighten the search window here.
+                // This keeps the subsequently stored bound classification unambiguous.
+                if (entry.flag == 1 && tt_score >= beta) return tt_score;
+                if (entry.flag == 2 && tt_score <= alpha) return tt_score;
             }
         }
+        const int old_alpha = alpha;
         const int original_beta = beta;
         Movelist moves;
         movegen::legalmoves(moves, b);
@@ -389,7 +392,14 @@ struct Search {
                 if (reduce) {
                     score = -negamax(b, depth-2, -alpha-1, -alpha, ply+1, child_context);
                     if (score>alpha) score = -negamax(b, depth-1, -beta, -alpha, ply+1, child_context);
-                } else score = -negamax(b, depth-1, -beta, -alpha, ply+1, child_context);
+                } else if (searched_moves == 0) {
+                    score = -negamax(b, depth-1, -beta, -alpha, ply+1, child_context);
+                } else {
+                    // Scout the remaining moves, then verify a possible PV improvement.
+                    score = -negamax(b, depth-1, -alpha-1, -alpha, ply+1, child_context);
+                    if (score > alpha && score < beta)
+                        score = -negamax(b, depth-1, -beta, -alpha, ply+1, child_context);
+                }
             } catch (...) { b.unmakeMove(m); throw; }
             b.unmakeMove(m);
             ++searched_moves;
@@ -576,7 +586,7 @@ int main(int argc, char** argv) {
         std::istringstream stream(line);
         std::string cmd; stream >> cmd;
         if(cmd=="uci") {
-            output("id name GM-1000 v0.11 Audit Corrections Candidate");
+            output("id name GM-1000 v0.12 Independent Search Stage A");
             output("id author GM-1000 project");
             output("uciok");
         } else if(cmd=="isready") output("readyok");
