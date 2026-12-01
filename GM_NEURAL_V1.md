@@ -1,0 +1,2 @@
+# Experimental neural correction
+100k target positions from verified prior games, grouped by original source game, canonical FEN deduplication. CPU shallow 20k and deep 100k node labels. Train a 778-64-32-2 MLP, validation-only selection, untouched test split. The input includes shallow search score; this is not a replacement NNUE. Export weights for future runtime engineering only if held-out evidence supports it. No automatic promotion.

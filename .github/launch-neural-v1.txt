@@ -1,0 +1,1 @@
+100k grouped positions, deep/shallow labels, CPU neural residual prototype; no integration.
