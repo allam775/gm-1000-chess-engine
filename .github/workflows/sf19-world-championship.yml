@@ -1,0 +1,109 @@
+name: GM1000 world CPU challenge 6000 games
+on:
+  push:
+    branches: [experiment/sf19-world-championship]
+    paths: ['.github/launch-world-championship.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        opponent: [stockfish,reckless,plenty,obsidian,berserk,lc0]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - run: |
+          chmod +x build/frozen/gm1000-next build/frozen/upstream-pgo
+          bash scripts/world_install.sh ${{ matrix.opponent }}
+          python scripts/world_championship.py smoke --opponent ${{ matrix.opponent }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: world-engine-${{ matrix.opponent }}
+          path: world-engine/
+  tournament:
+    needs: prepare
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        opponent: [stockfish,reckless,plenty,obsidian,berserk,lc0]
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: world-engine-${{ matrix.opponent }}
+          path: world-engine
+      - if: matrix.opponent == 'lc0'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libopenblas0-pthread
+      - run: |
+          chmod +x build/frozen/gm1000-next world-engine/engine
+          lscpu
+          core=$(python -c 'import os;print(min(os.sched_getaffinity(0)))')
+          taskset -c "$core" python scripts/world_championship.py play --opponent ${{ matrix.opponent }} --shard ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: world-games-${{ matrix.opponent }}-${{ matrix.shard }}
+          path: reports/world/
+          if-no-files-found: warn
+  aggregate:
+    needs: tournament
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: world-games-*
+          path: collected
+      - run: python scripts/world_championship.py aggregate --input collected
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: world-final
+          path: world-final.json
