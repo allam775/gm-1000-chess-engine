@@ -1,0 +1,1 @@
+100k raw target positions; CPU-only, standalone and residual neural evaluation with held-out source games. No engine integration or promotion.
