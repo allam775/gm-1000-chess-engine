@@ -1,0 +1,67 @@
+name: GM1000 RETRY next development preflight only
+on:
+  push:
+    branches: [experiment/sf19-retry-next]
+    paths: ['.github/launch-retry-next.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build_and_check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - name: Retrieve previous matched PGO reference
+        uses: actions/download-artifact@v4
+        with:
+          name: skill20-binaries
+          run-id: 46559741907
+          github-token: ${{ github.token }}
+          path: build/previous
+      - name: Build new source
+        run: |
+          set -euo pipefail
+          mkdir -p build/derived
+          curl -fL --retry 3 https://github.com/official-stockfish/Stockfish/archive/edb0d9db6731067ec50ce619ff372b463bc4dd5d.tar.gz -o build/source.tar.gz
+          tar -xzf build/source.tar.gz -C build/derived --strip-components=1
+          python scripts/sf19_derive.py build/derived
+          python scripts/sf19_skill20_patch.py build/derived
+          python scripts/sf19_retry_next_patch.py build/derived
+          make -C build/derived/src -j2 profile-build ARCH=x86-64-avx2
+          cp build/derived/src/stockfish build/gm1000-next
+          chmod +x build/previous/upstream-pgo
+          printf 'uci\nquit\n' | build/gm1000-next | tee build/uci.txt
+          grep -F 'option name GM Adaptive Window' build/uci.txt
+          grep -F 'option name GM Retry Recovery' build/uci.txt
+          grep -F 'option name GM Root LMR Relief' build/uci.txt
+          tar --exclude='*.o' --exclude='stockfish' -czf build/retry-next-source.tar.gz -C build/derived .
+      - name: Perft and diagnostic bench
+        run: |
+          set -euo pipefail
+          printf 'position startpos\ngo perft 4\nquit\n' | build/gm1000-next | tee build/perft.txt
+          grep -E 'Nodes searched: 197281' build/perft.txt
+          build/gm1000-next bench 16 1 12 default depth 2>&1 | tee build/bench.txt
+      - name: Short-time position tests
+        run: python scripts/sf19_retry_next_preflight.py --candidate build/gm1000-next --reference build/previous/upstream-pgo
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: retry-next-preflight
+          path: |
+            reports/retry-next/
+            build/perft.txt
+            build/bench.txt
+            build/uci.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: retry-next-binary-and-source
+          path: |
+            build/gm1000-next
+            build/retry-next-source.tar.gz
