@@ -1,0 +1,1 @@
+1m raw positions, 200k-node labels, 100 source-disjoint shards. Smoke gate and 1m-node holdout.

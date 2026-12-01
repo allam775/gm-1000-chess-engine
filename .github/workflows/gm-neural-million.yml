@@ -1,0 +1,102 @@
+name: GM neural million deep CPU training
+on:
+  push:
+    branches: [experiment/gm-neural-million]
+    paths: ['.github/launch-neural-million.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - run: chmod +x build/frozen/upstream-pgo
+      - run: |
+          python -m pip install numpy==2.2.6
+          python -m pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cpu
+      - run: |
+          python -m compileall -q scripts/gm_neural_million_generate.py scripts/gm_neural_sparse.py scripts/gm_neural_million_train.py
+          for i in 0 80 90; do
+            python -m scripts.gm_neural_million_generate --shard "$i" --count 96 --label-nodes 4000 --smoke
+          done
+          python -m scripts.gm_neural_million_train --input reports/million-data --smoke
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: million-smoke
+          path: reports/
+  generate:
+    needs: smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        shard: ${{ fromJSON('[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - run: chmod +x build/frozen/upstream-pgo
+      - run: |
+          core=$(python -c 'import os;print(min(os.sched_getaffinity(0)))')
+          taskset -c "$core" python -m scripts.gm_neural_million_generate --shard ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: million-data-${{ matrix.shard }}
+          path: reports/million-data/
+          retention-days: 30
+  train:
+    needs: generate
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - run: chmod +x build/frozen/upstream-pgo
+      - run: |
+          python -m pip install numpy==2.2.6
+          python -m pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cpu
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: million-data-*
+          path: collected
+      - run: python -m scripts.gm_neural_million_train --input collected
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gm-neural-million
+          path: reports/million-neural/
+          retention-days: 90
