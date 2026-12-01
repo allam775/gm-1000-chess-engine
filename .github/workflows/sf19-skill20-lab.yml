@@ -1,0 +1,151 @@
+name: GM1000 Skill20 matched PGO lab 400 games
+on:
+  push:
+    branches: [experiment/sf19-skill20-lab]
+    paths: ['.github/launch-skill20-lab.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build upstream and candidate with identical AVX2 PGO
+        run: |
+          set -euo pipefail
+          mkdir -p build/upstream build/derived
+          curl -fL --retry 3 https://github.com/official-stockfish/Stockfish/archive/edb0d9db6731067ec50ce619ff372b463bc4dd5d.tar.gz -o build/source.tar.gz
+          tar -xzf build/source.tar.gz -C build/upstream --strip-components=1
+          tar -xzf build/source.tar.gz -C build/derived --strip-components=1
+          python scripts/sf19_derive.py build/derived
+          python scripts/sf19_skill20_patch.py build/derived
+          make -C build/upstream/src -j2 profile-build ARCH=x86-64-avx2
+          make -C build/derived/src -j2 profile-build ARCH=x86-64-avx2
+          cp build/upstream/src/stockfish build/upstream-pgo
+          cp build/derived/src/stockfish build/gm1000-lab
+          printf 'uci\nquit\n' | build/gm1000-lab | tee build/uci.txt
+          grep -F 'option name GM Aspiration Extra' build/uci.txt
+          grep -F 'option name GM Retry Cap' build/uci.txt
+          sha256sum build/upstream-pgo build/gm1000-lab
+          tar --exclude='*.o' --exclude='stockfish' -czf build/corresponding-source.tar.gz -C build/derived .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: skill20-binaries
+          path: |
+            build/upstream-pgo
+            build/gm1000-lab
+      - uses: actions/upload-artifact@v4
+        with:
+          name: skill20-corresponding-source
+          path: build/corresponding-source.tar.gz
+  tournament:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: skill20-binaries
+          path: build
+      - name: Freeze fresh openings and install release control
+        run: |
+          set -euo pipefail
+          chmod +x build/upstream-pgo build/gm1000-lab
+          python -m scripts.sf19_skill20_openings
+          curl -fL --retry 3 https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-x86-64-universal.tar.gz -o build/sf.tar.gz
+          mkdir -p build/release
+          tar -xzf build/sf.tar.gz -C build/release
+          bin=$(find build/release -type f -name 'stockfish*' -executable | head -n1)
+          test -n "$bin"
+          echo "RELEASE=$bin" >> "$GITHUB_ENV"
+      - run: python scripts/sf19_skill20_lab.py play --skill 20 --shard ${{ matrix.shard }} --candidate build/gm1000-lab --stockfish build/upstream-pgo --release "$RELEASE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: skill20-games-${{ matrix.shard }}
+          path: |
+            reports/skill20-lab/
+            build/skill20-openings.json
+  aggregate:
+    needs: tournament
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: skill20-games-*
+          path: collected
+      - run: python scripts/sf19_skill20_lab.py aggregate --input collected
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: skill20-lab-final
+          path: skill20-lab-final.json
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: all-skills-games-20-${{ matrix.shard }}
+          run-id: 46491892379
+          github-token: ${{ github.token }}
+          path: prior
+      - name: Install official teacher
+        run: |
+          set -euo pipefail
+          mkdir -p build/sf
+          curl -fL --retry 3 https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-x86-64-universal.tar.gz -o build/sf.tar.gz
+          tar -xzf build/sf.tar.gz -C build/sf
+          bin=$(find build/sf -type f -name 'stockfish*' -executable | head -n1)
+          test -n "$bin"
+          echo "SF_BIN=$bin" >> "$GITHUB_ENV"
+      - run: python scripts/sf19_skill20_audit.py audit --input prior --shard ${{ matrix.shard }} --stockfish "$SF_BIN"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: skill20-audit-${{ matrix.shard }}
+          path: reports/skill20-audit/
+  audit_report:
+    needs: audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: skill20-audit-*
+          path: collected
+      - run: python scripts/sf19_skill20_audit.py aggregate --input collected
+      - uses: actions/upload-artifact@v4
+        with:
+          name: skill20-audit-final
+          path: skill20-audit-final.json
