@@ -1,0 +1,1 @@
+Three same-runner AVX2/native PGO comparisons, hash-size trials, perft, no promotion.
