@@ -1,0 +1,116 @@
+name: GM1000 frozen 1800 game CCRL style 2+1
+on:
+  push:
+    branches: [experiment/sf19-ccrl-1800]
+    paths: ['.github/launch-ccrl.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: guarded-binary
+          run-id: 46598937955
+          github-token: ${{ github.token }}
+          path: restored
+      - run: |
+          cp restored/build/gm1000-guarded build/gm1000-guarded
+          chmod +x build/gm1000-guarded build/frozen/upstream-pgo
+      - run: python -m scripts.sf19_ccrl --freeze
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ccrl-frozen
+          path: build/ccrl/
+  matches:
+    needs: freeze
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        include: [{"kind":"stockfish","shard":0},{"kind":"stockfish","shard":1},{"kind":"stockfish","shard":2},{"kind":"stockfish","shard":3},{"kind":"stockfish","shard":4},{"kind":"stockfish","shard":5},{"kind":"stockfish","shard":6},{"kind":"stockfish","shard":7},{"kind":"stockfish","shard":8},{"kind":"stockfish","shard":9},{"kind":"stockfish","shard":10},{"kind":"stockfish","shard":11},{"kind":"stockfish","shard":12},{"kind":"stockfish","shard":13},{"kind":"stockfish","shard":14},{"kind":"stockfish","shard":15},{"kind":"stockfish","shard":16},{"kind":"stockfish","shard":17},{"kind":"stockfish","shard":18},{"kind":"stockfish","shard":19},{"kind":"stockfish","shard":20},{"kind":"stockfish","shard":21},{"kind":"stockfish","shard":22},{"kind":"stockfish","shard":23},{"kind":"stockfish","shard":24},{"kind":"stockfish","shard":25},{"kind":"stockfish","shard":26},{"kind":"stockfish","shard":27},{"kind":"stockfish","shard":28},{"kind":"stockfish","shard":29},{"kind":"stockfish","shard":30},{"kind":"stockfish","shard":31},{"kind":"stockfish","shard":32},{"kind":"stockfish","shard":33},{"kind":"stockfish","shard":34},{"kind":"stockfish","shard":35},{"kind":"stockfish","shard":36},{"kind":"stockfish","shard":37},{"kind":"stockfish","shard":38},{"kind":"stockfish","shard":39},{"kind":"stockfish","shard":40},{"kind":"stockfish","shard":41},{"kind":"stockfish","shard":42},{"kind":"stockfish","shard":43},{"kind":"stockfish","shard":44},{"kind":"stockfish","shard":45},{"kind":"stockfish","shard":46},{"kind":"stockfish","shard":47},{"kind":"stockfish","shard":48},{"kind":"stockfish","shard":49},{"kind":"stockfish","shard":50},{"kind":"stockfish","shard":51},{"kind":"stockfish","shard":52},{"kind":"stockfish","shard":53},{"kind":"stockfish","shard":54},{"kind":"stockfish","shard":55},{"kind":"stockfish","shard":56},{"kind":"stockfish","shard":57},{"kind":"stockfish","shard":58},{"kind":"stockfish","shard":59},{"kind":"stockfish","shard":60},{"kind":"stockfish","shard":61},{"kind":"stockfish","shard":62},{"kind":"stockfish","shard":63},{"kind":"stockfish","shard":64},{"kind":"stockfish","shard":65},{"kind":"stockfish","shard":66},{"kind":"stockfish","shard":67},{"kind":"stockfish","shard":68},{"kind":"stockfish","shard":69},{"kind":"stockfish","shard":70},{"kind":"stockfish","shard":71},{"kind":"stockfish","shard":72},{"kind":"stockfish","shard":73},{"kind":"stockfish","shard":74},{"kind":"stockfish","shard":75},{"kind":"stockfish","shard":76},{"kind":"stockfish","shard":77},{"kind":"stockfish","shard":78},{"kind":"stockfish","shard":79},{"kind":"stockfish","shard":80},{"kind":"stockfish","shard":81},{"kind":"stockfish","shard":82},{"kind":"stockfish","shard":83},{"kind":"stockfish","shard":84},{"kind":"stockfish","shard":85},{"kind":"stockfish","shard":86},{"kind":"stockfish","shard":87},{"kind":"stockfish","shard":88},{"kind":"stockfish","shard":89},{"kind":"stockfish","shard":90},{"kind":"stockfish","shard":91},{"kind":"stockfish","shard":92},{"kind":"stockfish","shard":93},{"kind":"stockfish","shard":94},{"kind":"stockfish","shard":95},{"kind":"stockfish","shard":96},{"kind":"stockfish","shard":97},{"kind":"stockfish","shard":98},{"kind":"stockfish","shard":99},{"kind":"reckless","shard":0},{"kind":"reckless","shard":1},{"kind":"reckless","shard":2},{"kind":"reckless","shard":3},{"kind":"reckless","shard":4},{"kind":"reckless","shard":5},{"kind":"reckless","shard":6},{"kind":"reckless","shard":7},{"kind":"reckless","shard":8},{"kind":"reckless","shard":9},{"kind":"reckless","shard":10},{"kind":"reckless","shard":11},{"kind":"reckless","shard":12},{"kind":"reckless","shard":13},{"kind":"reckless","shard":14},{"kind":"reckless","shard":15},{"kind":"reckless","shard":16},{"kind":"reckless","shard":17},{"kind":"reckless","shard":18},{"kind":"reckless","shard":19},{"kind":"plenty","shard":0},{"kind":"plenty","shard":1},{"kind":"plenty","shard":2},{"kind":"plenty","shard":3},{"kind":"plenty","shard":4},{"kind":"plenty","shard":5},{"kind":"plenty","shard":6},{"kind":"plenty","shard":7},{"kind":"plenty","shard":8},{"kind":"plenty","shard":9},{"kind":"plenty","shard":10},{"kind":"plenty","shard":11},{"kind":"plenty","shard":12},{"kind":"plenty","shard":13},{"kind":"plenty","shard":14},{"kind":"plenty","shard":15},{"kind":"plenty","shard":16},{"kind":"plenty","shard":17},{"kind":"plenty","shard":18},{"kind":"plenty","shard":19},{"kind":"obsidian","shard":0},{"kind":"obsidian","shard":1},{"kind":"obsidian","shard":2},{"kind":"obsidian","shard":3},{"kind":"obsidian","shard":4},{"kind":"obsidian","shard":5},{"kind":"obsidian","shard":6},{"kind":"obsidian","shard":7},{"kind":"obsidian","shard":8},{"kind":"obsidian","shard":9},{"kind":"obsidian","shard":10},{"kind":"obsidian","shard":11},{"kind":"obsidian","shard":12},{"kind":"obsidian","shard":13},{"kind":"obsidian","shard":14},{"kind":"obsidian","shard":15},{"kind":"obsidian","shard":16},{"kind":"obsidian","shard":17},{"kind":"obsidian","shard":18},{"kind":"obsidian","shard":19},{"kind":"berserk","shard":0},{"kind":"berserk","shard":1},{"kind":"berserk","shard":2},{"kind":"berserk","shard":3},{"kind":"berserk","shard":4},{"kind":"berserk","shard":5},{"kind":"berserk","shard":6},{"kind":"berserk","shard":7},{"kind":"berserk","shard":8},{"kind":"berserk","shard":9},{"kind":"berserk","shard":10},{"kind":"berserk","shard":11},{"kind":"berserk","shard":12},{"kind":"berserk","shard":13},{"kind":"berserk","shard":14},{"kind":"berserk","shard":15},{"kind":"berserk","shard":16},{"kind":"berserk","shard":17},{"kind":"berserk","shard":18},{"kind":"berserk","shard":19}]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: guarded-binary
+          run-id: 46598937955
+          github-token: ${{ github.token }}
+          path: restored
+      - run: |
+          cp restored/build/gm1000-guarded build/gm1000-guarded
+          chmod +x build/gm1000-guarded build/frozen/upstream-pgo
+      - uses: actions/download-artifact@v4
+        with:
+          name: ccrl-frozen
+          path: build/ccrl
+      - uses: actions/download-artifact@v4
+        if: matrix.kind != 'stockfish'
+        with:
+          name: world-engine-${{ matrix.kind }}
+          run-id: 46573720583
+          github-token: ${{ github.token }}
+          path: world-engine
+      - run: |
+          chmod +x world-engine/engine 2>/dev/null || test "${{ matrix.kind }}" = stockfish
+          core=$(python -c 'import os;print(min(os.sched_getaffinity(0)))')
+          taskset -c "$core" python -m scripts.sf19_ccrl --kind ${{ matrix.kind }} --shard ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ccrl-games-${{ matrix.kind }}-${{ matrix.shard }}
+          path: reports/ccrl/
+  aggregate:
+    needs: matches
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: ccrl-frozen
+          path: build/ccrl
+      - name: Recover all 180 artifacts via paginated API
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          python - <<'PY'
+          import os
+          from scripts.recover_forensic_artifacts import recover
+          recover(int(os.environ["RUN_ID"]),r"ccrl-games-(stockfish|reckless|plenty|obsidian|berserk)-\d+","collected",180)
+          PY
+      - run: python -m scripts.sf19_ccrl --aggregate collected
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ccrl-final
+          path: ccrl-final.json
