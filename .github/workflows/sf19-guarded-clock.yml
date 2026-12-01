@@ -1,0 +1,109 @@
+name: GM1000 guarded search and clock preflight
+on:
+  push:
+    branches: [experiment/sf19-guarded-clock]
+    paths: ['.github/launch-guarded.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - run: |
+          set -euo pipefail
+          mkdir -p build/derived
+          curl -fL --retry 3 https://github.com/official-stockfish/Stockfish/archive/edb0d9db6731067ec50ce619ff372b463bc4dd5d.tar.gz -o build/source.tar.gz
+          tar -xzf build/source.tar.gz -C build/derived --strip-components=1
+          python scripts/sf19_derive.py build/derived
+          python scripts/sf19_skill20_patch.py build/derived
+          python scripts/sf19_retry_next_patch.py build/derived
+          python scripts/sf19_guarded_patch.py build/derived
+          make -C build/derived/src -j2 profile-build ARCH=x86-64-avx2
+          cp build/derived/src/stockfish build/gm1000-guarded
+          chmod +x build/frozen/gm1000-next build/frozen/upstream-pgo
+          printf 'position startpos\ngo perft 4\nquit\n' | build/gm1000-guarded | tee build/perft.txt
+          grep -F 'Nodes searched: 197281' build/perft.txt
+          build/gm1000-guarded bench 16 1 12 default depth 2>&1 | tee build/bench.txt
+          core=$(python -c 'import os;print(min(os.sched_getaffinity(0)))')
+          taskset -c "$core" python -m scripts.sf19_guarded_preflight --preflight
+          tar --exclude='*.o' --exclude='stockfish' -czf build/guarded-source.tar.gz -C build/derived .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guarded-binary
+          path: |
+            build/gm1000-guarded
+            build/guarded-source.tar.gz
+            build/perft.txt
+            build/bench.txt
+            reports/guarded/preflight.json
+  diagnostics:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: guarded-binary
+          path: restored
+      - run: |
+          cp restored/build/gm1000-guarded build/gm1000-guarded
+          chmod +x build/gm1000-guarded build/frozen/upstream-pgo build/frozen/gm1000-next
+          core=$(python -c 'import os;print(min(os.sched_getaffinity(0)))')
+          taskset -c "$core" python -m scripts.sf19_guarded_preflight --shard ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guarded-diagnostic-${{ matrix.shard }}
+          path: reports/guarded/
+  aggregate:
+    needs: diagnostics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: guarded-diagnostic-*
+          path: collected
+      - run: python -m scripts.sf19_guarded_preflight --aggregate collected
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guarded-final
+          path: guarded-final.json

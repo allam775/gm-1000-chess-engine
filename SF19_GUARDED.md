@@ -1,0 +1,2 @@
+# Guarded search
+Separate experimental branch. Original Stockfish time manager unchanged. Clock search opt-in, only normal timed play with both clocks >=1s. Cap recovery, restrict root LMR to positive-history quiet moves outside low-material positions, cap adaptive window. Five arms on 120 new FENs from reused source games. No claim of strength or promotion until matched games. Fixed-depth and legacy compatibility checked. Clock position tests are not actual 2+1 games.
