@@ -1,0 +1,2 @@
+# Skill 20 championship
+1000 games of selected configuration against matched PGO Stockfish 19 Skill20 plus 1000 RETRY control games. Both use same new executable. If no change passes preflight, NEXT is RETRY, two replicate controls. Gate requires successful preflight. 500 new FENs exclude prior suites and diagnostic positions and mirrors; source games may recur. Nominal 200ms per move, one thread, 16MB hash, no tablebases. Replay PGNs; source-game cluster bootstrap. No superiority claim until validated.

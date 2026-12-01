@@ -1,0 +1,1 @@
+Freeze after preflight; 1000 candidate games and 1000 matched control games.

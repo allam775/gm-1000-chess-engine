@@ -1,0 +1,122 @@
+name: GM1000 Skill20 championship 1000 candidate plus 1000 control
+on:
+  push:
+    branches: [experiment/sf19-retry-championship]
+    paths: ['.github/launch-retry-championship.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - name: Gate on successful preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 150); do
+            state=$(gh api repos/${{ github.repository }}/actions/runs/46567477803 --jq '.status')
+            if [ "$state" = completed ]; then
+              test "$(gh api repos/${{ github.repository }}/actions/runs/46567477803 --jq '.conclusion')" = success
+              exit 0
+            fi
+            sleep 20
+          done
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: retry-next-preflight
+          run-id: 46567477803
+          github-token: ${{ github.token }}
+          path: preflight
+      - uses: actions/download-artifact@v4
+        with:
+          name: retry-next-binary-and-source
+          run-id: 46567477803
+          github-token: ${{ github.token }}
+          path: build/new
+      - uses: actions/download-artifact@v4
+        with:
+          name: skill20-binaries
+          run-id: 46559741907
+          github-token: ${{ github.token }}
+          path: build/old
+      - name: Freeze configuration and openings
+        run: |
+          set -euo pipefail
+          python -m scripts.sf19_championship_prepare --report preflight
+          cp build/new/gm1000-next build/gm1000-next
+          cp build/old/upstream-pgo build/upstream-pgo
+          python - <<'PY'
+          import hashlib,json,pathlib
+          p=pathlib.Path("build")
+          s=json.loads((p/"championship-selection.json").read_text())
+          for name,key in [("gm1000-next","candidate_sha256"),("upstream-pgo","reference_sha256")]:
+              assert hashlib.sha256((p/name).read_bytes()).hexdigest()==s[key]
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          path: |
+            build/gm1000-next
+            build/upstream-pgo
+            build/championship-selection.json
+            build/championship-openings.json
+  tournament:
+    needs: freeze
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          path: build
+      - run: |
+          chmod +x build/gm1000-next build/upstream-pgo
+          python scripts/sf19_championship.py play --skill 20 --shard ${{ matrix.shard }} --candidate build/gm1000-next --stockfish build/upstream-pgo --selection build/championship-selection.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: championship-games-${{ matrix.shard }}
+          path: |
+            reports/championship/
+            build/championship-openings.json
+            build/championship-selection.json
+  aggregate:
+    needs: tournament
+    if: always() && needs.tournament.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: championship-games-*
+          path: collected
+      - run: python scripts/sf19_championship.py aggregate --input collected
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: championship-final
+          path: championship-final.json
