@@ -1,0 +1,86 @@
+name: GM1000 forensic audit and matched ablation
+on:
+  push:
+    branches: [experiment/sf19-forensic-audit]
+    paths: ['.github/launch-forensic.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  forensic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - run: python scripts/recover_forensic_artifacts.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: python -m scripts.sf19_forensic_audit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forensic-final
+          path: |
+            forensic-final.json
+            world-control-comparison.json
+  ablation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - run: |
+          chmod +x build/frozen/gm1000-next build/frozen/upstream-pgo
+          core=$(python -c 'import os;print(min(os.sched_getaffinity(0)))')
+          taskset -c "$core" python -m scripts.sf19_forensic_ablation --shard ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ablation-${{ matrix.shard }}
+          path: reports/ablation/
+  ablation-report:
+    needs: ablation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ablation-*
+          path: collected
+      - run: python -m scripts.sf19_forensic_ablation --aggregate collected
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ablation-final
+          path: ablation-final.json
