@@ -1,0 +1,131 @@
+name: GM1000 CCRL-style 1800 games
+on:
+  push:
+    branches: [experiment/sf19-ccrl1800]
+    paths: ['.github/launch-ccrl1800.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: guarded-binary
+          run-id: 46598937955
+          github-token: ${{ github.token }}
+          path: restored
+      - run: |
+          cp restored/build/gm1000-guarded build/gm1000-guarded
+          chmod +x build/gm1000-guarded build/frozen/upstream-pgo
+      - run: python -m scripts.sf19_ccrl1800 --freeze
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ccrl-openings
+          path: build/ccrl-openings.json
+  matches:
+    needs: freeze
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        include: ${{ fromJSON('[{"opponent":"stockfish","shard":0},{"opponent":"stockfish","shard":1},{"opponent":"stockfish","shard":2},{"opponent":"stockfish","shard":3},{"opponent":"stockfish","shard":4},{"opponent":"stockfish","shard":5},{"opponent":"stockfish","shard":6},{"opponent":"stockfish","shard":7},{"opponent":"stockfish","shard":8},{"opponent":"stockfish","shard":9},{"opponent":"stockfish","shard":10},{"opponent":"stockfish","shard":11},{"opponent":"stockfish","shard":12},{"opponent":"stockfish","shard":13},{"opponent":"stockfish","shard":14},{"opponent":"stockfish","shard":15},{"opponent":"stockfish","shard":16},{"opponent":"stockfish","shard":17},{"opponent":"stockfish","shard":18},{"opponent":"stockfish","shard":19},{"opponent":"stockfish","shard":20},{"opponent":"stockfish","shard":21},{"opponent":"stockfish","shard":22},{"opponent":"stockfish","shard":23},{"opponent":"stockfish","shard":24},{"opponent":"stockfish","shard":25},{"opponent":"stockfish","shard":26},{"opponent":"stockfish","shard":27},{"opponent":"stockfish","shard":28},{"opponent":"stockfish","shard":29},{"opponent":"stockfish","shard":30},{"opponent":"stockfish","shard":31},{"opponent":"stockfish","shard":32},{"opponent":"stockfish","shard":33},{"opponent":"stockfish","shard":34},{"opponent":"stockfish","shard":35},{"opponent":"stockfish","shard":36},{"opponent":"stockfish","shard":37},{"opponent":"stockfish","shard":38},{"opponent":"stockfish","shard":39},{"opponent":"stockfish","shard":40},{"opponent":"stockfish","shard":41},{"opponent":"stockfish","shard":42},{"opponent":"stockfish","shard":43},{"opponent":"stockfish","shard":44},{"opponent":"stockfish","shard":45},{"opponent":"stockfish","shard":46},{"opponent":"stockfish","shard":47},{"opponent":"stockfish","shard":48},{"opponent":"stockfish","shard":49},{"opponent":"reckless","shard":0},{"opponent":"reckless","shard":1},{"opponent":"reckless","shard":2},{"opponent":"reckless","shard":3},{"opponent":"reckless","shard":4},{"opponent":"reckless","shard":5},{"opponent":"reckless","shard":6},{"opponent":"reckless","shard":7},{"opponent":"reckless","shard":8},{"opponent":"reckless","shard":9},{"opponent":"plenty","shard":0},{"opponent":"plenty","shard":1},{"opponent":"plenty","shard":2},{"opponent":"plenty","shard":3},{"opponent":"plenty","shard":4},{"opponent":"plenty","shard":5},{"opponent":"plenty","shard":6},{"opponent":"plenty","shard":7},{"opponent":"plenty","shard":8},{"opponent":"plenty","shard":9},{"opponent":"obsidian","shard":0},{"opponent":"obsidian","shard":1},{"opponent":"obsidian","shard":2},{"opponent":"obsidian","shard":3},{"opponent":"obsidian","shard":4},{"opponent":"obsidian","shard":5},{"opponent":"obsidian","shard":6},{"opponent":"obsidian","shard":7},{"opponent":"obsidian","shard":8},{"opponent":"obsidian","shard":9},{"opponent":"berserk","shard":0},{"opponent":"berserk","shard":1},{"opponent":"berserk","shard":2},{"opponent":"berserk","shard":3},{"opponent":"berserk","shard":4},{"opponent":"berserk","shard":5},{"opponent":"berserk","shard":6},{"opponent":"berserk","shard":7},{"opponent":"berserk","shard":8},{"opponent":"berserk","shard":9}]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: guarded-binary
+          run-id: 46598937955
+          github-token: ${{ github.token }}
+          path: restored
+      - run: |
+          cp restored/build/gm1000-guarded build/gm1000-guarded
+          chmod +x build/gm1000-guarded build/frozen/upstream-pgo
+      - uses: actions/download-artifact@v4
+        with:
+          name: ccrl-openings
+          path: build
+      - uses: actions/download-artifact@v4
+        if: matrix.opponent != 'stockfish'
+        with:
+          name: world-engine-${{ matrix.opponent }}
+          run-id: 46573720583
+          github-token: ${{ github.token }}
+          path: world-engine
+      - if: matrix.opponent == 'stockfish'
+        run: |
+          mkdir -p world-engine
+          cp build/frozen/upstream-pgo world-engine/engine
+      - run: |
+          chmod +x world-engine/engine
+          core=$(python -c 'import os;print(min(os.sched_getaffinity(0)))')
+          taskset -c "$core" python -m scripts.sf19_ccrl1800 --opponent ${{ matrix.opponent }} --shard ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ccrl-games-${{ matrix.opponent }}-${{ matrix.shard }}
+          path: reports/ccrl/
+  aggregate:
+    needs: matches
+    if: always() && needs.matches.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: guarded-binary
+          run-id: 46598937955
+          github-token: ${{ github.token }}
+          path: restored
+      - run: |
+          cp restored/build/gm1000-guarded build/gm1000-guarded
+          chmod +x build/gm1000-guarded build/frozen/upstream-pgo
+      - uses: actions/download-artifact@v4
+        with:
+          name: ccrl-openings
+          path: build
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ccrl-games-*
+          path: collected
+      - run: python -m scripts.sf19_ccrl1800 --aggregate collected
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ccrl-final
+          path: ccrl-final.json
