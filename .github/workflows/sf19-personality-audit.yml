@@ -1,0 +1,61 @@
+name: Frozen GM1000 personality audit
+on:
+  push:
+    branches: [experiment/sf19-personality-audit]
+    paths: ['.github/launch-personality.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  decisions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - run: |
+          chmod +x build/frozen/gm1000-next build/frozen/upstream-pgo
+          core=$(python -c 'import os;print(min(os.sched_getaffinity(0)))')
+          taskset -c "$core" python -m scripts.sf19_personality_audit --shard ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: personality-${{ matrix.shard }}
+          path: reports/personality/
+  aggregate:
+    needs: decisions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: personality-*
+          path: collected
+      - run: python -m scripts.sf19_personality_audit --aggregate collected
+      - uses: actions/upload-artifact@v4
+        with:
+          name: personality-final
+          path: personality-final.json
