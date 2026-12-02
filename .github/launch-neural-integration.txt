@@ -1,0 +1,1 @@
+Frozen residual from million-position experiment, opt-in only, AVX2 incremental accumulator and parity gate.

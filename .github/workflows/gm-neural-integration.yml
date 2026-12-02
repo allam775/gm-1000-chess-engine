@@ -1,0 +1,118 @@
+name: GM neural C++ integration and parity
+on:
+  push:
+    branches: [experiment/gm-neural-integration]
+    paths: ['.github/launch-neural-integration.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt numpy==2.2.6
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: guarded-binary
+          run-id: 46598937955
+          github-token: ${{ github.token }}
+          path: restored
+      - uses: actions/download-artifact@v4
+        with:
+          name: gm-neural-million
+          run-id: 46767625577
+          github-token: ${{ github.token }}
+          path: trained
+      - run: |
+          set -euo pipefail
+          mkdir -p build/derived
+          tar -xzf restored/build/guarded-source.tar.gz -C build/derived
+          cp restored/build/gm1000-guarded build/gm1000-guarded
+          chmod +x build/gm1000-guarded build/frozen/upstream-pgo build/frozen/gm1000-next
+          python scripts/gm_neural_integrate.py build/derived trained/residual-sparse-weights.npz scripts/gm_residual.h
+          make -C build/derived/src -j2 profile-build ARCH=x86-64-avx2
+          cp build/derived/src/stockfish build/gm1000-neural
+          printf 'position startpos\ngo perft 4\nquit\n' | build/gm1000-neural | tee build/neural-perft.txt
+          grep -F 'Nodes searched: 197281' build/neural-perft.txt
+          core=$(python -c 'import os;print(min(os.sched_getaffinity(0)))')
+          taskset -c "$core" python -m scripts.gm_neural_integration_test --preflight
+          tar --exclude='*.o' --exclude='stockfish' -czf build/neural-source.tar.gz -C build/derived .
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: neural-integrated-binary
+          path: |
+            build/gm1000-neural
+            build/neural-integration-manifest.json
+            build/neural-perft.txt
+            build/neural-source.tar.gz
+            reports/neural-integration/preflight.json
+  diagnostics:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt numpy==2.2.6
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: neural-integrated-binary
+          path: restored
+      - run: |
+          cp restored/build/gm1000-neural build/gm1000-neural
+          chmod +x build/gm1000-neural build/frozen/upstream-pgo build/frozen/gm1000-next
+          core=$(python -c 'import os;print(min(os.sched_getaffinity(0)))')
+          taskset -c "$core" python -m scripts.gm_neural_integration_test --shard ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neural-integration-diag-${{ matrix.shard }}
+          path: reports/neural-integration/
+  aggregate:
+    needs: diagnostics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt numpy==2.2.6
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: neural-integration-diag-*
+          path: collected
+      - run: python -m scripts.gm_neural_integration_test --aggregate collected
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neural-integration-final
+          path: neural-integration-final.json
