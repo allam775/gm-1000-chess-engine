@@ -1,0 +1,92 @@
+name: GM neural forensic loss audit
+on:
+  push:
+    branches: [experiment/gm-neural-forensics]
+    paths: ['.github/launch-neural-forensics.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt numpy==2.2.6
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: neural-pilot-fixed-*
+          run-id: 46836086060
+          github-token: ${{ github.token }}
+          path: pilot
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: neural-pilot-clock-*
+          run-id: 46836086060
+          github-token: ${{ github.token }}
+          path: pilot
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: neural-integration-diag-*
+          run-id: 46835980950
+          github-token: ${{ github.token }}
+          path: diag
+      - run: python -m scripts.gm_neural_forensics --pilot pilot --diag diag
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neural-forensic-inputs
+          path: reports/neural-forensics/
+  losses:
+    needs: recover
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        loss: [0,1,2,3,4,5,6,7,8,9,10,11,12,13]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt numpy==2.2.6
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: neural-forensic-inputs
+          path: inputs
+      - run: |
+          chmod +x build/frozen/upstream-pgo
+          core=$(python -c 'import os;print(min(os.sched_getaffinity(0)))')
+          taskset -c "$core" python -m scripts.gm_neural_forensics --root inputs --loss ${{ matrix.loss }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neural-loss-${{ matrix.loss }}
+          path: reports/neural-forensics/
+  aggregate:
+    needs: losses
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt numpy==2.2.6
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: neural-loss-*
+          path: collected
+      - run: python -m scripts.gm_neural_forensics --aggregate collected
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neural-loss-audit
+          path: neural-loss-audit.json

@@ -1,0 +1,1 @@
+Audit all 240 prior games and every own move in all 14 losses with independent reset 1m node teacher, plus outlier sensitivity.
