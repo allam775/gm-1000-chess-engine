@@ -1,1 +1,1 @@
-Frozen residual from million-position experiment, opt-in only, AVX2 incremental accumulator and parity gate.
+Parity retry: canonicalize FEN features and log every discrepancy. Strict 0.05cp gate unchanged.

@@ -41,10 +41,16 @@ def parity():
         command("uci","uciok")
         for b in boards:
             if b.is_check():continue
+            # Canonical FEN matches the training representation and legal EP.
+            raw_ep=b.ep_square
+            b=chess.Board(b.fen())
             l=command("position fen "+b.fen()+"\neval\nisready","readyok")
             m=[re.fullmatch(r"GM residual base ([+-]?\d+) delta ([+-]?\d+(?:\.\d+)?)",x) for x in l];m=[x for x in m if x]
             assert len(m)==1,l[-10:];cp=int(m[0][1]);delta=float(m[0][2]);expected=calc(b,cp,a)
-            errors.append(abs(delta-expected))
+            error=abs(delta-expected)
+            errors.append(error)
+            if error>=.05:
+                print("PARITY_MISMATCH",json.dumps({"fen":b.fen(),"raw_ep":raw_ep,"canonical_ep":b.ep_square,"base":cp,"cpp":delta,"python":expected,"error":error}),flush=True)
         assert max(errors)<.05,max(errors)
     finally:
         proc.stdin.write("quit\n");proc.stdin.flush();proc.wait(timeout=10)
