@@ -18,9 +18,9 @@ jobs:
         run: |
           set -euo pipefail
           for i in $(seq 1 180); do
-            status=$(gh api "repos/$REPO/actions/runs/46834095956" --jq .status)
+            status=$(gh api "repos/$REPO/actions/runs/46835980950" --jq .status)
             if [ "$status" = completed ]; then
-              test "$(gh api "repos/$REPO/actions/runs/46834095956" --jq .conclusion)" = success
+              test "$(gh api "repos/$REPO/actions/runs/46835980950" --jq .conclusion)" = success
               exit 0
             fi
             sleep 30
@@ -52,7 +52,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: neural-integrated-binary
-          run-id: 46834095956
+          run-id: 46835980950
           github-token: ${{ github.token }}
           path: restored
       - uses: actions/download-artifact@v4
@@ -91,7 +91,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: neural-integrated-binary
-          run-id: 46834095956
+          run-id: 46835980950
           github-token: ${{ github.token }}
           path: restored
       - uses: actions/download-artifact@v4
