@@ -1,0 +1,2 @@
+# Neural guarded optimization
+Reuse verified million-position weights; preserve old behavior with guard off. Cache raw correction by board key, exact rule50 and baseline cp; reuse WDL scale instead of recomputing. New optional guard fades activation by piece count, baseline absolute score and rule50 clock, caps contribution at 30 cp. Test endgame 20%, middle/end 10/20/30% against OFF and original MID50. Same binary comparison and old/new fixed-node equivalence. These are hypotheses, not proven gains; no new tournament until diagnostics.

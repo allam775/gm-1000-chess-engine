@@ -1,0 +1,1 @@
+Exact neural-output cache, one cp conversion scale, smooth capped guard, 10/20/30% options. Numerical parity and exact fixed-node old/new gates before diagnostics. No promotion.

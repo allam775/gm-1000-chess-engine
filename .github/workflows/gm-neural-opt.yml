@@ -1,0 +1,121 @@
+name: GM neural guarded optimization laboratory
+on:
+  push:
+    branches: [experiment/gm-neural-guarded-opt]
+    paths: ['.github/launch-neural-opt.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt numpy==2.2.6
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: neural-integrated-binary
+          run-id: 46835980950
+          github-token: ${{ github.token }}
+          path: prior
+      - run: |
+          cp prior/build/gm1000-neural build/gm1000-neural
+          chmod +x build/gm1000-neural build/frozen/upstream-pgo build/frozen/gm1000-next
+      - uses: actions/download-artifact@v4
+        with:
+          name: gm-neural-million
+          run-id: 46767625577
+          github-token: ${{ github.token }}
+          path: trained
+      - run: |
+          set -euo pipefail
+          mkdir -p build/derived
+          tar -xzf prior/build/neural-source.tar.gz -C build/derived
+          python scripts/gm_neural_guarded_opt_patch.py build/derived
+          make -C build/derived/src -j2 profile-build ARCH=x86-64-avx2
+          cp build/derived/src/stockfish build/gm1000-neural-opt
+          printf 'position startpos\ngo perft 4\nquit\n' | build/gm1000-neural-opt | tee build/opt-perft.txt
+          grep -F 'Nodes searched: 197281' build/opt-perft.txt
+          core=$(python -c 'import os;print(min(os.sched_getaffinity(0)))')
+          taskset -c "$core" python -m scripts.gm_neural_guarded_opt --preflight
+          tar --exclude='*.o' --exclude='stockfish' -czf build/neural-opt-source.tar.gz -C build/derived .
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: neural-opt-binary
+          path: |
+            build/gm1000-neural-opt
+            build/neural-opt-source.tar.gz
+            build/opt-perft.txt
+            reports/neural-opt/preflight.json
+  diagnostics:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt numpy==2.2.6
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-championship-inputs
+          run-id: 46567853746
+          github-token: ${{ github.token }}
+          path: build/frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: neural-integrated-binary
+          run-id: 46835980950
+          github-token: ${{ github.token }}
+          path: prior
+      - run: |
+          cp prior/build/gm1000-neural build/gm1000-neural
+          chmod +x build/gm1000-neural build/frozen/upstream-pgo build/frozen/gm1000-next
+      - uses: actions/download-artifact@v4
+        with:
+          name: neural-opt-binary
+          path: opt
+      - run: |
+          cp opt/build/gm1000-neural-opt build/gm1000-neural-opt
+          chmod +x build/gm1000-neural-opt
+          core=$(python -c 'import os;print(min(os.sched_getaffinity(0)))')
+          taskset -c "$core" python -m scripts.gm_neural_guarded_opt --shard ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neural-opt-diag-${{ matrix.shard }}
+          path: reports/neural-opt/
+  aggregate:
+    needs: diagnostics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt numpy==2.2.6
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: neural-opt-diag-*
+          path: collected
+      - run: python -m scripts.gm_neural_guarded_opt --aggregate collected
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neural-opt-final
+          path: neural-opt-final.json
